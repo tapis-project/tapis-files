@@ -26,7 +26,7 @@ import edu.utexas.tacc.tapis.files.lib.models.managementStats.StatusSummary;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.TaskDetails;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.TopTaskDetails;
 import edu.utexas.tacc.tapis.files.lib.services.FilePermsService;
-import edu.utexas.tacc.tapis.files.lib.services.AppStatusService;
+import edu.utexas.tacc.tapis.files.lib.services.FilesStatusService;
 import edu.utexas.tacc.tapis.shared.TapisConstants;
 import edu.utexas.tacc.tapis.shared.threadlocal.TapisThreadContext;
 import edu.utexas.tacc.tapis.shared.threadlocal.TapisThreadLocal;
@@ -48,10 +48,10 @@ import java.util.UUID;
  * getChildWorkerStatus, getQueuedTaskStatus and getSshSessionPoolStatus are placeholder
  * endpoints only - responses are not yet wired up to real status data.
  */
-@Path("/v3/files/status")
-public class ManagementStatsResource
+@Path("/v3/files/admin/status")
+public class FilesStatusResource
 {
-  private static final Logger log = LoggerFactory.getLogger(ManagementStatsResource.class);
+  private static final Logger log = LoggerFactory.getLogger(FilesStatusResource.class);
   private final String className = getClass().getSimpleName();
 
   // ************************************************************************
@@ -61,7 +61,7 @@ public class ManagementStatsResource
   private Request _request;
 
   @Inject
-  private AppStatusService statusService;
+  private FilesStatusService statusService;
 
   @Inject
   private FilePermsService filePermsService;
@@ -72,7 +72,7 @@ public class ManagementStatsResource
   @GET
   @Path("/summary")
   @Produces(MediaType.APPLICATION_JSON)
-  public Response summaryStatus(@Context SecurityContext securityContext)
+  public Response getSummaryStatus(@Context SecurityContext securityContext)
   {
     String opName = "tasksStats";
     ResourceRequestUser rUser = checkAdminRequest(securityContext, opName);
@@ -252,6 +252,7 @@ public class ManagementStatsResource
    */
   private ResourceRequestUser checkAdminRequest(SecurityContext securityContext, String opName)
   {
+    // TODO:  Check for permission site-super-user or files-site-admin in a SITE_ADMIN role using new sk api changes.
     Response resp1 = checkRequest(securityContext, opName);
     if (resp1 != null) throw new WebApplicationException(resp1);
 

@@ -40,10 +40,38 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+/**
+ * Read-only service that reports on the state of the Files transfer system. It backs the
+ * site admin status endpoints in {@code FilesStatusResource} ({@code /v3/files/admin/status}).
+ * <p>
+ * Transfers form a three-level hierarchy:
+ * <ul>
+ *   <li><b>Top task</b>: one transfer request submitted by a user.</li>
+ *   <li><b>Parent task</b>: one element of a top task (a single source/destination pair).</li>
+ *   <li><b>Child task</b>: one file transfer produced by expanding a parent task.</li>
+ * </ul>
+ * Queued and worker-assigned task information comes from the {@link SchedulingPolicy}. Everything
+ * else (counts, in progress, awaiting retry, recent results) comes from DAO queries.
+ */
 @Service
-public class AppStatusService {
+public class FilesStatusService {
+    /** Number of rows the {@link DefaultSchedulingPolicy} caches when it reads tasks. */
     public static final int CACHED_ROWS = 300;
     SchedulingPolicy schedulingPolicy = new DefaultSchedulingPolicy(CACHED_ROWS);
+
+    /**
+     * Returns task counts for each level of the transfer hierarchy, all read in a single transaction.
+     * <ul>
+     *   <li>Top tasks: queued (ACCEPTED) and in progress (IN_PROGRESS).</li>
+     *   <li>Parent tasks: in progress (STAGED or IN_PROGRESS), assigned to a worker, unassigned
+     *       (ACCEPTED and not assigned to a worker), and awaiting retry.</li>
+     *   <li>Child tasks: in progress (IN_PROGRESS), assigned to a worker, unassigned (ACCEPTED and
+     *       not assigned to a worker), and awaiting retry.</li>
+     * </ul>
+     *
+     * @return a summary of the task counts
+     * @throws ServiceException if the counts cannot be read
+     */
     // TODO:  rename unnassigned to queued_unassigned or something like that.  Make other names match too.
     public StatusSummary getStatusSummary() throws ServiceException {
 
@@ -143,6 +171,16 @@ public class AppStatusService {
         }
     }
 
+    /**
+     * Returns top task lists: tasks in progress (oldest first), the most recently completed tasks,
+     * and the most recently failed tasks (newest first).
+     *
+     * @param limit maximum number of in-progress top tasks to return
+     * @param successLimit maximum number of recently completed top tasks to return
+     * @param errorLimit maximum number of recently failed top tasks to return
+     * @return the top task details
+     * @throws ServiceException if the top task details cannot be read
+     */
     public TopTaskDetails getTopTaskDetails(int limit, int successLimit, int errorLimit) throws ServiceException {
         TopTaskDetails topTaskDetails = new TopTaskDetails();
         try {
@@ -156,6 +194,15 @@ public class AppStatusService {
         return topTaskDetails;
     }
 
+    /**
+     * Returns parent task lists: tasks queued for scheduling, tasks awaiting retry, tasks assigned
+     * to transfer workers (with their scheduling priority), and tasks in progress (STAGED or
+     * IN_PROGRESS). Database lists are ordered oldest first.
+     *
+     * @param limitPerType maximum number of tasks in each list
+     * @return the parent task details
+     * @throws ServiceException if the parent task details cannot be read
+     */
     public ParentTaskDetails getParentTaskDetails(int limitPerType) throws ServiceException {
         ParentTaskDetails parentTaskDetails = new ParentTaskDetails();
         try {
@@ -174,6 +221,15 @@ public class AppStatusService {
         return parentTaskDetails;
     }
 
+    /**
+     * Returns child task lists: tasks queued for scheduling, tasks awaiting retry, tasks assigned
+     * to transfer workers (with their scheduling priority), and tasks in progress. Database lists
+     * are ordered oldest first.
+     *
+     * @param limitPerType maximum number of tasks in each list
+     * @return the child task details
+     * @throws ServiceException if the child task details cannot be read
+     */
     public ChildTaskDetails getChildTaskDetails(int limitPerType) throws ServiceException {
         ChildTaskDetails childTaskDetails = new ChildTaskDetails();
         try {
@@ -191,6 +247,16 @@ public class AppStatusService {
         return childTaskDetails;
     }
 
+    /**
+     * Returns a top task, looked up by its numeric id, along with its parent and child tasks
+     * (oldest first).
+     *
+     * @param taskId id of the top task
+     * @param parentLimit maximum number of parent tasks to return
+     * @param childLimit maximum number of child tasks to return
+     * @return the top task with its parent and child tasks
+     * @throws ServiceException if the task details cannot be read
+     */
     public TaskDetails getTaskDetailsByTaskId(int taskId, int parentLimit, int childLimit) throws ServiceException {
         TaskDetails taskDetails = new TaskDetails();
         try {
@@ -229,6 +295,16 @@ public class AppStatusService {
         }
     }
 
+    /**
+     * Returns a top task, looked up by its UUID, along with its parent and child tasks
+     * (oldest first).
+     *
+     * @param uuid UUID of the top task (must not be null)
+     * @param parentLimit maximum number of parent tasks to return
+     * @param childLimit maximum number of child tasks to return
+     * @return the top task with its parent and child tasks
+     * @throws ServiceException if {@code uuid} is null or the task details cannot be read
+     */
     public TaskDetails getTaskDetailsByUuid(UUID uuid, int parentLimit, int childLimit) throws ServiceException {
         TaskDetails taskDetails = new TaskDetails();
         if (uuid == null) {
@@ -270,6 +346,12 @@ public class AppStatusService {
         }
     }
 
+    /**
+     * Returns SSH connection and session statistics, as logged by {@link SSHSessionLogDAO}.
+     *
+     * @return SSH connection details
+     * @throws ServiceException if the connection information cannot be read
+     */
     public List<ConnectionDetails> getConnectionInfo() throws ServiceException {
         try {
             SSHSessionLogDAO msDAO = new SSHSessionLogDAO();
@@ -295,6 +377,7 @@ public class AppStatusService {
     }
 
     /* ******************* Parent Task Stuff ****************** */
+    // Note: limit applies to the combined list across all workers, not to each worker.
     private List<AssignedParentTaskInfo> getAssignedParentTasks(Set<TransferWorkerInfo> transferWorkers, int limit) throws SchedulingPolicyException {
         return transferWorkers.stream().flatMap(transferWorker -> {
             try {
@@ -357,6 +440,7 @@ public class AppStatusService {
     }
 
     /* ******************* Child Task Stuff ****************** */
+    // Note: limit applies to the combined list across all workers, not to each worker.
     private List<AssignedChildTaskInfo> getAssignedChildTasks(Set<TransferWorkerInfo> transferWorkers, int limit) throws SchedulingPolicyException {
         return transferWorkers.stream().flatMap(transferWorker -> {
             try {

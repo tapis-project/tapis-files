@@ -25,21 +25,38 @@ import static org.jooq.impl.DSL.select;
 import static org.jooq.impl.DSL.rowNumber;
 import static org.jooq.impl.DSL.partitionBy;
 
+/**
+ * Data access for the {@code ssh_session_log} table. Each row is a snapshot of an SSH session
+ * pool's statistics, stored as JSON and labeled with the name of the context (the process,
+ * such as "Files API" or "Transfer Worker &lt;uuid&gt;") that recorded it. {@code SshLogger} writes
+ * the snapshots periodically, and
+ * {@code FilesStatusService} reads the latest one for each context.
+ */
 public class SSHSessionLogDAO {
     private static final Logger log = LoggerFactory.getLogger(SSHSessionLogDAO.class);
 
-    // Ssh status queries
-    public int saveSshStats(DAOTransactionContext context, ConnectionDetails details) {
+    /**
+     * Saves a snapshot of SSH session pool statistics.
+     *
+     * @param context the transaction to write in
+     * @param details the context name and session pool statistics to save
+     * @return the inserted row, including its database-assigned {@code created} time
+     */
+    public SshSessionLogRecord saveSshStats(DAOTransactionContext context, ConnectionDetails details) {
         DSLContext db = DSL.using(context.getConnection());
-        Record insertedRecord = db.insertInto(SSH_SESSION_LOG)
+        return db.insertInto(SSH_SESSION_LOG)
                 .set(SSH_SESSION_LOG.SESSION_STATS, JSONB.jsonbOrNull(TapisGsonUtils.getGson().toJson(details.getSessionPoolDetails())))
                 .set(SSH_SESSION_LOG.CONTEXT_NAME, details.getContextName())
-                .returningResult(SSH_SESSION_LOG.asterisk())
+                .returning()
                 .fetchOne();
-        SshSessionLogRecord sshSessionLogRecord = SSH_SESSION_LOG.from(insertedRecord);
-        return 0;
     }
 
+    /**
+     * Returns the most recent SSH statistics snapshot for each context, ordered by context name.
+     *
+     * @param context the transaction to read in
+     * @return one {@link ConnectionDetails} per context
+     */
     public List<ConnectionDetails> getSshStats(DAOTransactionContext context) {
         DSLContext db = DSL.using(context.getConnection());
 
@@ -70,6 +87,15 @@ public class SSHSessionLogDAO {
                 }).toList();
     }
 
+    /**
+     * Deletes snapshots created before the given time, for all contexts. Deleting across all
+     * contexts is intentional: it also removes snapshots left by processes that have stopped.
+     *
+     * @param context the transaction to delete in
+     * @param contextName not used; old snapshots are deleted for every context
+     * @param time snapshots created before this time are deleted
+     * @return the number of rows deleted
+     */
     public int deleteOlderThan(DAOTransactionContext context, String contextName, Instant time) {
         DSLContext db = DSL.using(context.getConnection());
         return db.delete(SSH_SESSION_LOG)
