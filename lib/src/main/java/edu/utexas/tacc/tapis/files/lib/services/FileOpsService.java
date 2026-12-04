@@ -804,7 +804,7 @@ public class FileOpsService
     InputStream stream = null;
     try
     {
-      stream = getByteRange(rUser, sys, pathStr, range.getMin(), range.getMax());
+      stream = getByteRange(rUser, sys, pathStr, range.getStartByte(), range.getCount());
       stream.transferTo(output);
     }
     catch (NotFoundException | ForbiddenException ex)
