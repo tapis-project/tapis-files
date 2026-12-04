@@ -7,7 +7,7 @@ volumes:
 services:
   minio:
     container_name: minio-1
-    image: minio/minio
+    image: cgr.dev/chainguard/minio
     environment:
       - MINIO_ACCESS_KEY=user
       - MINIO_SECRET_KEY=password

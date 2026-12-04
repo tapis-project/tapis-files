@@ -73,7 +73,9 @@ public class AppStatusService {
                 {
                     ParentTaskQuery query = new ParentTaskQuery();
                     query.setQueryCondition(
-                        QueryCondition.isEqual(ParentTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.IN_PROGRESS.name())
+                        QueryCondition.isIn(ParentTaskQuery.COMPARE_FIELD_STATUS,
+                                List.of(TransferTaskStatus.STAGED.name(), TransferTaskStatus.IN_PROGRESS.name())
+                        )
                     );
                     statusSummary.setInProgressParentTasks(parentTaskDAO.countParentTasks(tx, query));
                 }
@@ -344,7 +346,9 @@ public class AppStatusService {
         return DAOTransactionContext.doInTransaction(tx -> {
             ParentTaskQuery query = new ParentTaskQuery();
             query.setQueryCondition(
-                    QueryCondition.isEqual(ParentTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.STAGED.name())
+                    QueryCondition.isIn(ParentTaskQuery.COMPARE_FIELD_STATUS,
+                                    List.of(TransferTaskStatus.STAGED.name(), TransferTaskStatus.IN_PROGRESS.name())
+                    )
             );
             query.addSortField(ParentTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
             query.setLimit(limit);
