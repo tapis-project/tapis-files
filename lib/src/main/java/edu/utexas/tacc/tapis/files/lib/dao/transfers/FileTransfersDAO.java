@@ -23,9 +23,7 @@ import org.apache.commons.dbutils.handlers.ScalarHandler;
 import org.slf4j.LoggerFactory;
 
 import java.sql.*;
-import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -459,29 +457,33 @@ public class FileTransfersDAO {
   }
 
 
-    // New Jooq functions go here - perhaps, replace all of the above with jooq as possible..
+    // ---- jOOQ-based DAO methods ----
+    // New DAO methods should be written with jOOQ (see QueryBuilder and FilesDAOHelper).
+    // The JDBC/dbutils methods above are planned to be migrated to this style over time.
 
     public List<TransferTask> getTopTasks(DAOTransactionContext context, TopTaskQuery query) throws DAOException {
-        FilesDAOHelper filesDAOHelper = new FilesDAOHelper();
-        return filesDAOHelper.fetch(context, query).stream().map(record -> {
+        return FilesDAOHelper.fetch(context, query).stream().map(record -> {
             return getTopTaskFromRecord(record);
         }).toList();
     }
 
     public int countTopTasks(DAOTransactionContext context, TopTaskQuery query) throws DAOException {
-        FilesDAOHelper filesDAOHelper = new FilesDAOHelper();
-        return filesDAOHelper.fetchCount(context, query);
+        return FilesDAOHelper.fetchCount(context, query);
     }
 
 
+    /**
+     * Returns the single top task matching the query.
+     *
+     * @return the matching top task, or {@code null} if no row matches
+     */
     public TopTaskInfo getTopTaskInfo(DAOTransactionContext context, TopTaskQuery query) throws DAOException {
-        FilesDAOHelper filesDAOHelper = new FilesDAOHelper();
-        return getTopInfoFromTopTask(filesDAOHelper.fetchOne(context, query));
+        TransferTasksRecord record = FilesDAOHelper.fetchOne(context, query);
+        return record == null ? null : getTopInfoFromTopTask(record);
     }
 
     public List<TopTaskInfo> getTopTaskInfos(DAOTransactionContext context, TopTaskQuery query) throws DAOException {
-        FilesDAOHelper filesDAOHelper = new FilesDAOHelper();
-        return getTopInfosFromTopTaskList(filesDAOHelper.fetch(context, query));
+        return getTopInfosFromTopTaskList(FilesDAOHelper.fetch(context, query));
     }
 
     private List<TopTaskInfo> getTopInfosFromTopTaskList(List<TransferTasksRecord> tasks) {
@@ -492,14 +494,8 @@ public class FileTransfersDAO {
 
     private TopTaskInfo getTopInfoFromTopTask(TransferTasksRecord task) {
         TopTaskInfo topTaskInfo = new TopTaskInfo(task.getId(), task.getUuid(), task.getStatus(),
-                task.getTenantId(), task.getUsername(), task.getCreated().toInstant());
+                task.getTenantId(), task.getUsername(), FilesDAOHelper.toInstant(task.getCreated()));
         return topTaskInfo;
-    }
-
-    private List<TransferTask> getTopTasksFromRecords(List<TransferTasksRecord> tasks) {
-        return tasks.stream().map(top -> {
-            return getTopTaskFromRecord(top);
-        }).toList();
     }
 
     private TransferTask getTopTaskFromRecord(TransferTasksRecord record) {
@@ -507,14 +503,14 @@ public class FileTransfersDAO {
         task.setId(record.getId());
         task.setTenantId(record.getTenantId());
         task.setUsername(record.getUsername());
-        task.setCreated(record.getCreated().toInstant());
+        task.setCreated(FilesDAOHelper.toInstant(record.getCreated()));
         task.setUuid(record.getUuid());
         task.setStatus(record.getStatus());
         task.setTag(record.getTag());
         task.setParentTrackingId(record.getParentTrackingId());
         task.setErrorMessage(record.getErrorMessage());
-        Optional.ofNullable(record.getStartTime().toInstant());
-        Optional.ofNullable(record.getEndTime().toInstant());
+        task.setStartTime(FilesDAOHelper.toInstant(record.getStartTime()));
+        task.setEndTime(FilesDAOHelper.toInstant(record.getEndTime()));
         return task;
     }
 

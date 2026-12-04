@@ -1,7 +1,10 @@
 package edu.utexas.tacc.tapis.files.lib.services;
 
+import edu.utexas.tacc.tapis.files.gen.jooq.tables.records.TransferTasksChildRecord;
+import edu.utexas.tacc.tapis.files.gen.jooq.tables.records.TransferTasksParentRecord;
+import edu.utexas.tacc.tapis.files.gen.jooq.tables.records.TransferTasksRecord;
 import edu.utexas.tacc.tapis.files.lib.dao.ChildTaskQuery;
-import edu.utexas.tacc.tapis.files.lib.dao.QueryBuilder;
+import edu.utexas.tacc.tapis.files.lib.dao.QueryBuilder.SortOrder;
 import edu.utexas.tacc.tapis.files.lib.dao.ParentTaskQuery;
 import edu.utexas.tacc.tapis.files.lib.dao.QueryCondition;
 import edu.utexas.tacc.tapis.files.lib.dao.TopTaskQuery;
@@ -16,29 +19,42 @@ import edu.utexas.tacc.tapis.files.lib.exceptions.SchedulingPolicyException;
 import edu.utexas.tacc.tapis.files.lib.exceptions.ServiceException;
 import edu.utexas.tacc.tapis.files.lib.models.TransferTaskChild;
 import edu.utexas.tacc.tapis.files.lib.models.TransferTaskParent;
-import edu.utexas.tacc.tapis.files.lib.models.TransferTaskStatus;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.AssignedChildTaskInfo;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.AssignedParentTaskInfo;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.ChildTaskDetails;
+import edu.utexas.tacc.tapis.files.lib.models.managementStats.ChildTaskInfo;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.ConnectionDetails;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.ParentTaskDetails;
-import edu.utexas.tacc.tapis.files.lib.models.managementStats.StatusSummary;
-import edu.utexas.tacc.tapis.files.lib.models.managementStats.ChildTaskInfo;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.ParentTaskInfo;
+import edu.utexas.tacc.tapis.files.lib.models.managementStats.StatusSummary;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.TaskDetails;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.TopTaskDetails;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.TopTaskInfo;
 import edu.utexas.tacc.tapis.files.lib.models.managementStats.TransferWorkerInfo;
 import edu.utexas.tacc.tapis.files.lib.transfers.DefaultSchedulingPolicy;
 import edu.utexas.tacc.tapis.files.lib.transfers.SchedulingPolicy;
+import edu.utexas.tacc.tapis.files.lib.utils.LibUtils;
 import org.apache.commons.collections.CollectionUtils;
 import org.jvnet.hk2.annotations.Service;
 
+import javax.ws.rs.NotFoundException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+
+import static edu.utexas.tacc.tapis.files.lib.dao.QueryCondition.and;
+import static edu.utexas.tacc.tapis.files.lib.dao.QueryCondition.isEqual;
+import static edu.utexas.tacc.tapis.files.lib.dao.QueryCondition.isIn;
+import static edu.utexas.tacc.tapis.files.lib.dao.QueryCondition.isNotNull;
+import static edu.utexas.tacc.tapis.files.lib.dao.QueryCondition.isNull;
+import static edu.utexas.tacc.tapis.files.lib.models.TransferTaskStatus.ACCEPTED;
+import static edu.utexas.tacc.tapis.files.lib.models.TransferTaskStatus.AWAITING_RETRY;
+import static edu.utexas.tacc.tapis.files.lib.models.TransferTaskStatus.COMPLETED;
+import static edu.utexas.tacc.tapis.files.lib.models.TransferTaskStatus.FAILED;
+import static edu.utexas.tacc.tapis.files.lib.models.TransferTaskStatus.IN_PROGRESS;
+import static edu.utexas.tacc.tapis.files.lib.models.TransferTaskStatus.STAGED;
 
 /**
  * Read-only service that reports on the state of the Files transfer system. It backs the
@@ -51,13 +67,24 @@ import java.util.stream.Collectors;
  *   <li><b>Child task</b>: one file transfer produced by expanding a parent task.</li>
  * </ul>
  * Queued and worker-assigned task information comes from the {@link SchedulingPolicy}. Everything
- * else (counts, in progress, awaiting retry, recent results) comes from DAO queries.
+ * else (counts, in progress, awaiting retry, recent results) comes from DAO queries; each endpoint
+ * reads its DAO data in a single transaction so the lists are mutually consistent.
+ * <p>
+ * This class is stateless and is bound as a singleton.
  */
 @Service
 public class FilesStatusService {
     /** Number of rows the {@link DefaultSchedulingPolicy} caches when it reads tasks. */
     public static final int CACHED_ROWS = 300;
-    SchedulingPolicy schedulingPolicy = new DefaultSchedulingPolicy(CACHED_ROWS);
+
+    private final SchedulingPolicy schedulingPolicy = new DefaultSchedulingPolicy(CACHED_ROWS);
+    private final FileTransfersDAO topTaskDAO = new FileTransfersDAO();
+    private final TransferTaskParentDAO parentTaskDAO = new TransferTaskParentDAO();
+    private final TransferTaskChildDAO childTaskDAO = new TransferTaskChildDAO();
+    private final TransferWorkerDAO transferWorkerDAO = new TransferWorkerDAO();
+    private final SSHSessionLogDAO sshSessionLogDAO = new SSHSessionLogDAO();
+
+    private static final List<String> PARENT_IN_PROGRESS_STATUSES = List.of(STAGED.name(), IN_PROGRESS.name());
 
     /**
      * Returns task counts for each level of the transfer hierarchy, all read in a single transaction.
@@ -74,97 +101,33 @@ public class FilesStatusService {
      */
     // TODO:  rename unnassigned to queued_unassigned or something like that.  Make other names match too.
     public StatusSummary getStatusSummary() throws ServiceException {
-
         try {
-            StatusSummary statusSummary = new StatusSummary();
-            FileTransfersDAO topTaskDAO = new FileTransfersDAO();
-            TransferTaskParentDAO parentTaskDAO = new TransferTaskParentDAO();
-            TransferTaskChildDAO childTaskDAO = new TransferTaskChildDAO();
             return DAOTransactionContext.doInTransaction(tx -> {
+                StatusSummary s = new StatusSummary();
+
                 // top task counts
-                {
-                    TopTaskQuery query = new TopTaskQuery();
-                    query.setQueryCondition(
-                        QueryCondition.isEqual(TopTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.ACCEPTED.name())
-                    );
-                    statusSummary.setQueuedTopTasks(topTaskDAO.countTopTasks(tx, query));
-                }
-                {
-                    TopTaskQuery query = new TopTaskQuery();
-                    query.setQueryCondition(
-                        QueryCondition.isEqual(TopTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.IN_PROGRESS.name())
-                    );
-                    statusSummary.setInProgressTopTasks(topTaskDAO.countTopTasks(tx, query));
-                }
+                s.setQueuedTopTasks(countTop(tx, isEqual(TopTaskQuery.COMPARE_FIELD_STATUS, ACCEPTED.name())));
+                s.setInProgressTopTasks(countTop(tx, isEqual(TopTaskQuery.COMPARE_FIELD_STATUS, IN_PROGRESS.name())));
 
                 // parent task counts
-                {
-                    ParentTaskQuery query = new ParentTaskQuery();
-                    query.setQueryCondition(
-                        QueryCondition.isIn(ParentTaskQuery.COMPARE_FIELD_STATUS,
-                                List.of(TransferTaskStatus.STAGED.name(), TransferTaskStatus.IN_PROGRESS.name())
-                        )
-                    );
-                    statusSummary.setInProgressParentTasks(parentTaskDAO.countParentTasks(tx, query));
-                }
-                {
-                    ParentTaskQuery query = new ParentTaskQuery();
-                    query.setQueryCondition(
-                        QueryCondition.isNotNull(ParentTaskQuery.COMPARE_FIELD_ASSIGNED_TO)
-                    );
-                    statusSummary.setAssignedParentTasks(parentTaskDAO.countParentTasks(tx, query));
-                }
-                {
-                    ParentTaskQuery query = new ParentTaskQuery();
-                    query.setQueryCondition(
-                        QueryCondition.and(
-                            QueryCondition.isEqual(ParentTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.ACCEPTED.name()),
-                            QueryCondition.isNull(ParentTaskQuery.COMPARE_FIELD_ASSIGNED_TO)
-                        )
-                    );
-                    statusSummary.setUnassignedParentTasks(parentTaskDAO.countParentTasks(tx, query));
-                }
-                {
-                    ParentTaskQuery query = new ParentTaskQuery();
-                    query.setQueryCondition(
-                            QueryCondition.isEqual(ParentTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.AWAITING_RETRY.name())
-                    );
-                    statusSummary.setAwaitingRetryParentTasks(parentTaskDAO.countParentTasks(tx, query));
-                }
+                s.setInProgressParentTasks(countParent(tx,
+                        isIn(ParentTaskQuery.COMPARE_FIELD_STATUS, PARENT_IN_PROGRESS_STATUSES)));
+                s.setAssignedParentTasks(countParent(tx, isNotNull(ParentTaskQuery.COMPARE_FIELD_ASSIGNED_TO)));
+                s.setUnassignedParentTasks(countParent(tx, and(
+                        isEqual(ParentTaskQuery.COMPARE_FIELD_STATUS, ACCEPTED.name()),
+                        isNull(ParentTaskQuery.COMPARE_FIELD_ASSIGNED_TO))));
+                s.setAwaitingRetryParentTasks(countParent(tx,
+                        isEqual(ParentTaskQuery.COMPARE_FIELD_STATUS, AWAITING_RETRY.name())));
 
                 // child task counts
-                {
-                    ChildTaskQuery query = new ChildTaskQuery();
-                    query.setQueryCondition(
-                        QueryCondition.isEqual(ChildTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.IN_PROGRESS.name())
-                    );
-                    statusSummary.setInProgressChildTasks(childTaskDAO.countChildTasks(tx, query));
-                }
-                {
-                    ChildTaskQuery query = new ChildTaskQuery();
-                    query.setQueryCondition(
-                        QueryCondition.isNotNull(ChildTaskQuery.COMPARE_FIELD_ASSIGNED_TO)
-                    );
-                    statusSummary.setAssignedChildTasks(childTaskDAO.countChildTasks(tx, query));
-                }
-                {
-                    ChildTaskQuery query = new ChildTaskQuery();
-                    query.setQueryCondition(
-                        QueryCondition.and(
-                            QueryCondition.isEqual(ChildTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.ACCEPTED.name()),
-                            QueryCondition.isNull(ChildTaskQuery.COMPARE_FIELD_ASSIGNED_TO)
-                        )
-                    );
-                    statusSummary.setUnassignedChildTasks(childTaskDAO.countChildTasks(tx, query));
-                }
-                {
-                    ChildTaskQuery query = new ChildTaskQuery();
-                    query.setQueryCondition(
-                        QueryCondition.isEqual(ChildTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.AWAITING_RETRY.name())
-                    );
-                    statusSummary.setAwaitingRetryChildTasks(childTaskDAO.countChildTasks(tx, query));
-                }
-                return statusSummary;
+                s.setInProgressChildTasks(countChild(tx, isEqual(ChildTaskQuery.COMPARE_FIELD_STATUS, IN_PROGRESS.name())));
+                s.setAssignedChildTasks(countChild(tx, isNotNull(ChildTaskQuery.COMPARE_FIELD_ASSIGNED_TO)));
+                s.setUnassignedChildTasks(countChild(tx, and(
+                        isEqual(ChildTaskQuery.COMPARE_FIELD_STATUS, ACCEPTED.name()),
+                        isNull(ChildTaskQuery.COMPARE_FIELD_ASSIGNED_TO))));
+                s.setAwaitingRetryChildTasks(countChild(tx,
+                        isEqual(ChildTaskQuery.COMPARE_FIELD_STATUS, AWAITING_RETRY.name())));
+                return s;
             });
         } catch (Exception ex) {
             throw new ServiceException("Error retrieving status summary", ex);
@@ -182,16 +145,20 @@ public class FilesStatusService {
      * @throws ServiceException if the top task details cannot be read
      */
     public TopTaskDetails getTopTaskDetails(int limit, int successLimit, int errorLimit) throws ServiceException {
-        TopTaskDetails topTaskDetails = new TopTaskDetails();
         try {
-            topTaskDetails.getTopInProgress().addAll(getTopInProgressTasks(limit));
-            topTaskDetails.getRecentSuccesses().addAll(getTopTaskRecentSuccesses(successLimit));
-            topTaskDetails.getRecentErrors().addAll(getTopTaskRecentErrors(errorLimit));
+            return DAOTransactionContext.doInTransaction(tx -> {
+                TopTaskDetails details = new TopTaskDetails();
+                details.getTopInProgress().addAll(
+                        listTop(tx, isEqual(TopTaskQuery.COMPARE_FIELD_STATUS, IN_PROGRESS.name()), SortOrder.ASC, limit));
+                details.getRecentSuccesses().addAll(
+                        listTop(tx, isEqual(TopTaskQuery.COMPARE_FIELD_STATUS, COMPLETED.name()), SortOrder.DESC, successLimit));
+                details.getRecentErrors().addAll(
+                        listTop(tx, isEqual(TopTaskQuery.COMPARE_FIELD_STATUS, FAILED.name()), SortOrder.DESC, errorLimit));
+                return details;
+            });
         } catch (Exception ex) {
             throw new ServiceException("Error retrieving top task details", ex);
         }
-
-        return topTaskDetails;
     }
 
     /**
@@ -204,21 +171,28 @@ public class FilesStatusService {
      * @throws ServiceException if the parent task details cannot be read
      */
     public ParentTaskDetails getParentTaskDetails(int limitPerType) throws ServiceException {
-        ParentTaskDetails parentTaskDetails = new ParentTaskDetails();
         try {
-            Set<TransferWorkerInfo> transferWorkers = getTransferWorkers();
-
+            // The scheduling policy manages its own transactions.
             List<Integer> queuedParentTaskIds = schedulingPolicy.getQueuedParentTaskIds();
-            parentTaskDetails.getQueuedParentTasks().addAll(getQueuedParentTasks(queuedParentTaskIds, limitPerType));
-            parentTaskDetails.getParentTasksAwaitingRetry().addAll(getParentTasksWaitingForRetry(limitPerType));
-            parentTaskDetails.getAssignedParentTasks().addAll(getAssignedParentTasks(transferWorkers, limitPerType));
-            parentTaskDetails.getParentInProgress().addAll(getParentInProgressTasks(limitPerType));
 
+            ParentTaskDetails details = new ParentTaskDetails();
+            Set<TransferWorkerInfo> transferWorkers = DAOTransactionContext.doInTransaction(tx -> {
+                if (CollectionUtils.isNotEmpty(queuedParentTaskIds)) {
+                    details.getQueuedParentTasks().addAll(
+                            listParent(tx, isIn(ParentTaskQuery.COMPARE_FIELD_ID, queuedParentTaskIds), limitPerType));
+                }
+                details.getParentTasksAwaitingRetry().addAll(
+                        listParent(tx, isEqual(ParentTaskQuery.COMPARE_FIELD_STATUS, AWAITING_RETRY.name()), limitPerType));
+                details.getParentInProgress().addAll(
+                        listParent(tx, isIn(ParentTaskQuery.COMPARE_FIELD_STATUS, PARENT_IN_PROGRESS_STATUSES), limitPerType));
+                return getTransferWorkers(tx);
+            });
+
+            details.getAssignedParentTasks().addAll(getAssignedParentTasks(transferWorkers, limitPerType));
+            return details;
         } catch (Exception ex) {
             throw new ServiceException("Error retrieving parent task details", ex);
         }
-
-        return parentTaskDetails;
     }
 
     /**
@@ -231,20 +205,28 @@ public class FilesStatusService {
      * @throws ServiceException if the child task details cannot be read
      */
     public ChildTaskDetails getChildTaskDetails(int limitPerType) throws ServiceException {
-        ChildTaskDetails childTaskDetails = new ChildTaskDetails();
         try {
-            Set<TransferWorkerInfo> transferWorkers = getTransferWorkers();
-
+            // The scheduling policy manages its own transactions.
             List<Integer> queuedChildTaskIds = schedulingPolicy.getQueuedChildTaskIds();
-            childTaskDetails.getQueuedChildTasks().addAll(getQueuedChildTasks(queuedChildTaskIds, limitPerType));
-            childTaskDetails.getChildTasksAwaitingRetry().addAll(getChildTasksWaitingForRetry(limitPerType));
-            childTaskDetails.getAssignedChildTasks().addAll(getAssignedChildTasks(transferWorkers, limitPerType));
-            childTaskDetails.getChildInProgress().addAll(getChildInProgressTasks(limitPerType));
+
+            ChildTaskDetails details = new ChildTaskDetails();
+            Set<TransferWorkerInfo> transferWorkers = DAOTransactionContext.doInTransaction(tx -> {
+                if (CollectionUtils.isNotEmpty(queuedChildTaskIds)) {
+                    details.getQueuedChildTasks().addAll(
+                            listChild(tx, isIn(ChildTaskQuery.COMPARE_FIELD_ID, queuedChildTaskIds), limitPerType));
+                }
+                details.getChildTasksAwaitingRetry().addAll(
+                        listChild(tx, isEqual(ChildTaskQuery.COMPARE_FIELD_STATUS, AWAITING_RETRY.name()), limitPerType));
+                details.getChildInProgress().addAll(
+                        listChild(tx, isEqual(ChildTaskQuery.COMPARE_FIELD_STATUS, IN_PROGRESS.name()), limitPerType));
+                return getTransferWorkers(tx);
+            });
+
+            details.getAssignedChildTasks().addAll(getAssignedChildTasks(transferWorkers, limitPerType));
+            return details;
         } catch (Exception ex) {
             throw new ServiceException("Error retrieving child task details", ex);
         }
-
-        return childTaskDetails;
     }
 
     /**
@@ -256,43 +238,11 @@ public class FilesStatusService {
      * @param childLimit maximum number of child tasks to return
      * @return the top task with its parent and child tasks
      * @throws ServiceException if the task details cannot be read
+     * @throws NotFoundException if no top task has this id
      */
     public TaskDetails getTaskDetailsByTaskId(int taskId, int parentLimit, int childLimit) throws ServiceException {
-        TaskDetails taskDetails = new TaskDetails();
-        try {
-            FileTransfersDAO topTaskDAO = new FileTransfersDAO();
-            TransferTaskChildDAO childTaskDAO = new TransferTaskChildDAO();
-            TransferTaskParentDAO parentTaskDAO = new TransferTaskParentDAO();
-
-            return DAOTransactionContext.doInTransaction(tx -> {
-                TopTaskQuery topTaskQuery = new TopTaskQuery();
-                topTaskQuery.setQueryCondition(
-                        QueryCondition.isEqual(TopTaskQuery.COMPARE_FIELD_ID, taskId)
-                );
-                topTaskQuery.addSortField(TopTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-                TopTaskInfo topTaskInfo = topTaskDAO.getTopTaskInfo(tx, topTaskQuery);
-                taskDetails.setTopTaskInfo(topTaskInfo);
-
-                ParentTaskQuery parentTaskQuery = new ParentTaskQuery();
-                parentTaskQuery.setQueryCondition(
-                        QueryCondition.isEqual(ParentTaskQuery.COMPARE_FIELD_TOP_TASK_ID, topTaskInfo.getId())
-                );
-                parentTaskQuery.addSortField(ParentTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-                parentTaskQuery.setLimit(parentLimit);
-                taskDetails.getParentTaskInfos().addAll(parentTaskDAO.getParentTaskInfos(tx, parentTaskQuery));
-
-                ChildTaskQuery childTaskQuery = new ChildTaskQuery();
-                childTaskQuery.setQueryCondition(
-                        QueryCondition.isEqual(ChildTaskQuery.COMPARE_FIELD_TOP_TASK_ID, topTaskInfo.getId())
-                );
-                childTaskQuery.addSortField(ChildTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-                childTaskQuery.setLimit(childLimit);
-                taskDetails.getChildTaskInfos().addAll(childTaskDAO.getChildTaskInfos(tx, childTaskQuery));
-                return taskDetails;
-            });
-        } catch (Exception ex) {
-            throw new ServiceException("Error getting task details by id for id: " + taskId, ex);
-        }
+        return getTaskDetails(isEqual(TopTaskQuery.COMPARE_FIELD_ID, taskId),
+                String.valueOf(taskId), parentLimit, childLimit);
     }
 
     /**
@@ -304,46 +254,14 @@ public class FilesStatusService {
      * @param childLimit maximum number of child tasks to return
      * @return the top task with its parent and child tasks
      * @throws ServiceException if {@code uuid} is null or the task details cannot be read
+     * @throws NotFoundException if no top task has this UUID
      */
     public TaskDetails getTaskDetailsByUuid(UUID uuid, int parentLimit, int childLimit) throws ServiceException {
-        TaskDetails taskDetails = new TaskDetails();
         if (uuid == null) {
             throw new ServiceException("Error: no uuid was provided");
-        } else {
-            try {
-                FileTransfersDAO topTaskDAO = new FileTransfersDAO();
-                TransferTaskChildDAO childTaskDAO = new TransferTaskChildDAO();
-                TransferTaskParentDAO parentTaskDAO = new TransferTaskParentDAO();
-                return DAOTransactionContext.doInTransaction(tx -> {
-                    TopTaskQuery topTaskQuery = new TopTaskQuery();
-                    topTaskQuery.setQueryCondition(
-                            QueryCondition.isEqual(TopTaskQuery.COMPARE_FIELD_UUID, uuid)
-                    );
-                    topTaskQuery.addSortField(TopTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-                    TopTaskInfo topTaskInfo = topTaskDAO.getTopTaskInfo(tx, topTaskQuery);
-                    taskDetails.setTopTaskInfo(topTaskInfo);
-
-                    ParentTaskQuery parentTaskQuery = new ParentTaskQuery();
-                    parentTaskQuery.setQueryCondition(
-                            QueryCondition.isEqual(ParentTaskQuery.COMPARE_FIELD_TOP_TASK_ID, topTaskInfo.getId())
-                    );
-                    parentTaskQuery.addSortField(ParentTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-                    parentTaskQuery.setLimit(parentLimit);
-                    taskDetails.getParentTaskInfos().addAll(parentTaskDAO.getParentTaskInfos(tx, parentTaskQuery));
-
-                    ChildTaskQuery childTaskQuery = new ChildTaskQuery();
-                    childTaskQuery.setQueryCondition(
-                            QueryCondition.isEqual(ChildTaskQuery.COMPARE_FIELD_TOP_TASK_ID, topTaskInfo.getId())
-                    );
-                    childTaskQuery.addSortField(ChildTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-                    childTaskQuery.setLimit(childLimit);
-                    taskDetails.getChildTaskInfos().addAll(childTaskDAO.getChildTaskInfos(tx, childTaskQuery));
-                    return taskDetails;
-                });
-            } catch (Exception ex) {
-                throw new ServiceException("Error getting task details by uuid for uuid: " + uuid, ex);
-            }
         }
+        return getTaskDetails(isEqual(TopTaskQuery.COMPARE_FIELD_UUID, uuid),
+                uuid.toString(), parentLimit, childLimit);
     }
 
     /**
@@ -354,31 +272,121 @@ public class FilesStatusService {
      */
     public List<ConnectionDetails> getConnectionInfo() throws ServiceException {
         try {
-            SSHSessionLogDAO msDAO = new SSHSessionLogDAO();
-            return DAOTransactionContext.doInTransaction(tx -> {
-                return msDAO.getSshStats(tx);
-            });
+            return DAOTransactionContext.doInTransaction(sshSessionLogDAO::getSshStats);
         } catch (Exception ex) {
             throw new ServiceException("Error getting connection information", ex);
         }
     }
 
-    /* ******************* Transfer Worker Stuff ****************** */
-    private Set<TransferWorkerInfo> getTransferWorkers() throws DAOException {
-        TransferWorkerDAO twDao = new TransferWorkerDAO();
-        return DAOTransactionContext.doInTransaction(tx -> {
-            return twDao.getTransferWorkers(tx);
-        }).stream().map(transferWorker -> {
+    /* ******************* Task details ****************** */
+
+    /**
+     * Looks up a single top task and loads its parent and child tasks (oldest first), all in one
+     * transaction.
+     *
+     * @param topTaskCondition condition identifying exactly one top task (by id or UUID)
+     * @param idOrUuid the id or UUID being looked up, used only in messages
+     * @param parentLimit maximum number of parent tasks to return
+     * @param childLimit maximum number of child tasks to return
+     * @return the top task with its parent and child tasks
+     * @throws ServiceException if the task details cannot be read
+     * @throws NotFoundException if no top task matches
+     */
+    private TaskDetails getTaskDetails(QueryCondition<TransferTasksRecord> topTaskCondition, String idOrUuid,
+                                       int parentLimit, int childLimit) throws ServiceException {
+        TaskDetails taskDetails;
+        try {
+            taskDetails = DAOTransactionContext.doInTransaction(tx -> {
+                TopTaskQuery topTaskQuery = new TopTaskQuery();
+                topTaskQuery.setQueryCondition(topTaskCondition);
+                TopTaskInfo topTaskInfo = topTaskDAO.getTopTaskInfo(tx, topTaskQuery);
+                if (topTaskInfo == null) {
+                    // Not found - skip the parent/child queries; reported as 404 below.
+                    return null;
+                }
+
+                TaskDetails details = new TaskDetails();
+                details.setTopTaskInfo(topTaskInfo);
+                details.getParentTaskInfos().addAll(
+                        listParent(tx, isEqual(ParentTaskQuery.COMPARE_FIELD_TOP_TASK_ID, topTaskInfo.getId()), parentLimit));
+                details.getChildTaskInfos().addAll(
+                        listChild(tx, isEqual(ChildTaskQuery.COMPARE_FIELD_TOP_TASK_ID, topTaskInfo.getId()), childLimit));
+                return details;
+            });
+        } catch (Exception ex) {
+            throw new ServiceException("Error getting task details for id or uuid: " + idOrUuid, ex);
+        }
+
+        // Thrown outside the try so the catch-all above does not turn it into a 500.
+        if (taskDetails == null) {
+            throw new NotFoundException(LibUtils.getMsg("FILES_STATUS_TASK_NOT_FOUND", idOrUuid));
+        }
+        return taskDetails;
+    }
+
+    /* ******************* Query helpers ****************** */
+
+    private int countTop(DAOTransactionContext tx, QueryCondition<TransferTasksRecord> condition) throws DAOException {
+        TopTaskQuery query = new TopTaskQuery();
+        query.setQueryCondition(condition);
+        return topTaskDAO.countTopTasks(tx, query);
+    }
+
+    private int countParent(DAOTransactionContext tx, QueryCondition<TransferTasksParentRecord> condition) throws DAOException {
+        ParentTaskQuery query = new ParentTaskQuery();
+        query.setQueryCondition(condition);
+        return parentTaskDAO.countParentTasks(tx, query);
+    }
+
+    private int countChild(DAOTransactionContext tx, QueryCondition<TransferTasksChildRecord> condition) throws DAOException {
+        ChildTaskQuery query = new ChildTaskQuery();
+        query.setQueryCondition(condition);
+        return childTaskDAO.countChildTasks(tx, query);
+    }
+
+    /** Top tasks matching the condition, sorted by creation time. */
+    private List<TopTaskInfo> listTop(DAOTransactionContext tx, QueryCondition<TransferTasksRecord> condition,
+                                      SortOrder createdOrder, int limit) throws DAOException {
+        TopTaskQuery query = new TopTaskQuery();
+        query.setQueryCondition(condition);
+        query.addSortField(TopTaskQuery.SORT_FIELD_CREATED, createdOrder);
+        query.setLimit(limit);
+        return topTaskDAO.getTopTaskInfos(tx, query);
+    }
+
+    /** Parent tasks matching the condition, oldest first. */
+    private List<ParentTaskInfo> listParent(DAOTransactionContext tx, QueryCondition<TransferTasksParentRecord> condition,
+                                            int limit) throws DAOException {
+        ParentTaskQuery query = new ParentTaskQuery();
+        query.setQueryCondition(condition);
+        query.addSortField(ParentTaskQuery.SORT_FIELD_CREATED, SortOrder.ASC);
+        query.setLimit(limit);
+        return parentTaskDAO.getParentTaskInfos(tx, query);
+    }
+
+    /** Child tasks matching the condition, oldest first. */
+    private List<ChildTaskInfo> listChild(DAOTransactionContext tx, QueryCondition<TransferTasksChildRecord> condition,
+                                          int limit) throws DAOException {
+        ChildTaskQuery query = new ChildTaskQuery();
+        query.setQueryCondition(condition);
+        query.addSortField(ChildTaskQuery.SORT_FIELD_CREATED, SortOrder.ASC);
+        query.setLimit(limit);
+        return childTaskDAO.getChildTaskInfos(tx, query);
+    }
+
+    /* ******************* Transfer workers & assignments ****************** */
+
+    private Set<TransferWorkerInfo> getTransferWorkers(DAOTransactionContext tx) throws DAOException {
+        return transferWorkerDAO.getTransferWorkers(tx).stream().map(transferWorker -> {
             TransferWorkerInfo twInfo = new TransferWorkerInfo();
-            twInfo.setUuid(transferWorker.getUuid().toString());
-            twInfo.setLast_updated(transferWorker.getLastUpdated());
+            twInfo.setUuid(transferWorker.getUuid());
+            twInfo.setLastUpdated(transferWorker.getLastUpdated());
             return twInfo;
         }).collect(Collectors.toSet());
     }
 
-    /* ******************* Parent Task Stuff ****************** */
     // Note: limit applies to the combined list across all workers, not to each worker.
-    private List<AssignedParentTaskInfo> getAssignedParentTasks(Set<TransferWorkerInfo> transferWorkers, int limit) throws SchedulingPolicyException {
+    private List<AssignedParentTaskInfo> getAssignedParentTasks(Set<TransferWorkerInfo> transferWorkers, int limit) {
         return transferWorkers.stream().flatMap(transferWorker -> {
             try {
                 return getAssignedParentTasksForWorker(transferWorker).stream();
@@ -387,61 +395,17 @@ public class FilesStatusService {
             }
         }).limit(limit).toList();
     }
+
     private List<AssignedParentTaskInfo> getAssignedParentTasksForWorker(TransferWorkerInfo transferWorker) throws SchedulingPolicyException {
-        List<AssignedParentTaskInfo> assignedParentTaskInfos = schedulingPolicy.getParentTasksForWorker(
-                UUID.fromString(transferWorker.getUuid())).stream().map(prioritizedParentTask -> {
-            TransferTaskParent ttp = prioritizedParentTask.getObject();
-            return AssignedParentTaskInfo.fromParentTask(prioritizedParentTask.getPriority(), ttp);
-        }).toList();
-        return assignedParentTaskInfos;
+        return schedulingPolicy.getParentTasksForWorker(transferWorker.getUuid()).stream()
+                .map(prioritized -> {
+                    TransferTaskParent task = prioritized.getObject();
+                    return AssignedParentTaskInfo.fromParentTask(prioritized.getPriority(), task);
+                }).toList();
     }
 
-    private List<ParentTaskInfo> getQueuedParentTasks(List<Integer> queuedParentTaskIds, int limit) throws DAOException {
-        TransferTaskParentDAO parentTaskDAO = new TransferTaskParentDAO();
-        return DAOTransactionContext.doInTransaction(tx -> {
-            ParentTaskQuery query = new ParentTaskQuery();
-            if(CollectionUtils.isEmpty(queuedParentTaskIds)) {
-                return Collections.emptyList();
-            }
-            query.setQueryCondition(
-                    QueryCondition.isIn(ParentTaskQuery.COMPARE_FIELD_ID, queuedParentTaskIds)
-            );
-            query.addSortField(ParentTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-            query.setLimit(limit);
-            return parentTaskDAO.getParentTaskInfos(tx, query);
-        });
-    }
-
-    private List<ParentTaskInfo> getParentTasksWaitingForRetry(int limit) throws DAOException {
-        TransferTaskParentDAO parentTaskDAO = new TransferTaskParentDAO();
-        return DAOTransactionContext.doInTransaction(tx -> {
-            ParentTaskQuery query = new ParentTaskQuery();
-            query.setQueryCondition(
-                    QueryCondition.isEqual(ParentTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.AWAITING_RETRY.name())
-            );
-            query.addSortField(ParentTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-            query.setLimit(limit);
-            return parentTaskDAO.getParentTaskInfos(tx, query);
-        });
-    }
-    private List<ParentTaskInfo> getParentInProgressTasks(int limit) throws DAOException {
-        TransferTaskParentDAO parentTaskDAO = new TransferTaskParentDAO();
-        return DAOTransactionContext.doInTransaction(tx -> {
-            ParentTaskQuery query = new ParentTaskQuery();
-            query.setQueryCondition(
-                    QueryCondition.isIn(ParentTaskQuery.COMPARE_FIELD_STATUS,
-                                    List.of(TransferTaskStatus.STAGED.name(), TransferTaskStatus.IN_PROGRESS.name())
-                    )
-            );
-            query.addSortField(ParentTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-            query.setLimit(limit);
-            return parentTaskDAO.getParentTaskInfos(tx, query);
-        });
-    }
-
-    /* ******************* Child Task Stuff ****************** */
     // Note: limit applies to the combined list across all workers, not to each worker.
-    private List<AssignedChildTaskInfo> getAssignedChildTasks(Set<TransferWorkerInfo> transferWorkers, int limit) throws SchedulingPolicyException {
+    private List<AssignedChildTaskInfo> getAssignedChildTasks(Set<TransferWorkerInfo> transferWorkers, int limit) {
         return transferWorkers.stream().flatMap(transferWorker -> {
             try {
                 return getAssignedChildTasksForWorker(transferWorker).stream();
@@ -450,96 +414,12 @@ public class FilesStatusService {
             }
         }).limit(limit).toList();
     }
+
     private List<AssignedChildTaskInfo> getAssignedChildTasksForWorker(TransferWorkerInfo transferWorker) throws SchedulingPolicyException {
-        List<AssignedChildTaskInfo> assignedChildTaskInfos = schedulingPolicy.getChildTasksForWorker(
-                UUID.fromString(transferWorker.getUuid())).stream().map(prioritizedChildTask -> {
-            TransferTaskChild ttp = prioritizedChildTask.getObject();
-            return AssignedChildTaskInfo.fromChildTask(prioritizedChildTask.getPriority(), ttp);
-        }).toList();
-        return assignedChildTaskInfos;
+        return schedulingPolicy.getChildTasksForWorker(transferWorker.getUuid()).stream()
+                .map(prioritized -> {
+                    TransferTaskChild task = prioritized.getObject();
+                    return AssignedChildTaskInfo.fromChildTask(prioritized.getPriority(), task);
+                }).toList();
     }
-
-    private List<ChildTaskInfo> getQueuedChildTasks(List<Integer> queuedChildTaskIds, int limit) throws DAOException {
-        TransferTaskChildDAO childTaskDAO = new TransferTaskChildDAO();
-        return DAOTransactionContext.doInTransaction(tx -> {
-            ChildTaskQuery query = new ChildTaskQuery();
-
-            // if there are no queued child task ids, no need to do a query.
-            if(CollectionUtils.isEmpty(queuedChildTaskIds)) {
-                return Collections.EMPTY_LIST;
-            }
-            query.setQueryCondition(
-                    QueryCondition.isIn(ChildTaskQuery.COMPARE_FIELD_ID, queuedChildTaskIds)
-            );
-            query.addSortField(ChildTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-            query.setLimit(limit);
-            return childTaskDAO.getChildTaskInfos(tx, query);
-        });
-    }
-
-    private List<ChildTaskInfo> getChildTasksWaitingForRetry(int limit) throws DAOException {
-        TransferTaskChildDAO childTaskDAO = new TransferTaskChildDAO();
-        return DAOTransactionContext.doInTransaction(tx -> {
-            ChildTaskQuery query = new ChildTaskQuery();
-            query.setQueryCondition(
-                    QueryCondition.isEqual(ChildTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.AWAITING_RETRY.name())
-            );
-            query.addSortField(ChildTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-            query.setLimit(limit);
-            return childTaskDAO.getChildTaskInfos(tx, query);
-        });
-    }
-    private List<ChildTaskInfo> getChildInProgressTasks(int limit) throws DAOException {
-        TransferTaskChildDAO childTaskDAO = new TransferTaskChildDAO();
-        return DAOTransactionContext.doInTransaction(tx -> {
-            ChildTaskQuery query = new ChildTaskQuery();
-            query.setQueryCondition(
-                    QueryCondition.isEqual(ChildTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.IN_PROGRESS.name())
-            );
-            query.addSortField(ChildTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-            query.setLimit(limit);
-            return childTaskDAO.getChildTaskInfos(tx, query);
-        });
-    }
-
-    /* ******************* Top Task Stuff ****************** */
-    private List<TopTaskInfo> getTopInProgressTasks(int limit) throws DAOException {
-        FileTransfersDAO topTaskDAO = new FileTransfersDAO();
-        return DAOTransactionContext.doInTransaction(tx -> {
-            TopTaskQuery query = new TopTaskQuery();
-            query.setQueryCondition(
-                    QueryCondition.isEqual(TopTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.IN_PROGRESS.name())
-            );
-            query.addSortField(TopTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.ASC);
-            query.setLimit(limit);
-            return topTaskDAO.getTopTaskInfos(tx, query);
-        });
-    }
-
-    private List<TopTaskInfo> getTopTaskRecentSuccesses(int limit) throws DAOException {
-        FileTransfersDAO topTaskDAO = new FileTransfersDAO();
-        return DAOTransactionContext.doInTransaction(tx -> {
-            TopTaskQuery query = new TopTaskQuery();
-            query.setQueryCondition(
-                    QueryCondition.isEqual(TopTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.COMPLETED.name())
-            );
-            query.addSortField(TopTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.DESC);
-            query.setLimit(limit);
-            return topTaskDAO.getTopTaskInfos(tx, query);
-        });
-    }
-    private List<TopTaskInfo> getTopTaskRecentErrors(int limit) throws DAOException {
-        FileTransfersDAO topTaskDAO = new FileTransfersDAO();
-        return DAOTransactionContext.doInTransaction(tx -> {
-            TopTaskQuery query = new TopTaskQuery();
-            query.setQueryCondition(
-                    QueryCondition.isEqual(TopTaskQuery.COMPARE_FIELD_STATUS, TransferTaskStatus.FAILED.name())
-            );
-            query.addSortField(TopTaskQuery.SORT_FIELD_CREATED, QueryBuilder.SortOrder.DESC);
-            query.setLimit(limit);
-            return topTaskDAO.getTopTaskInfos(tx, query);
-        });
-    }
-
-
 }

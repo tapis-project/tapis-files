@@ -88,7 +88,8 @@ public class TransfersApp
   private static TransferWorkerDAO workerDAO = new TransferWorkerDAO();
   private static UUID myUuid = null;
   private static TransferWorkerConfig myConfig = new TransferWorkerConfig(RuntimeSettings.get().getWorkerAcceptedTransferTypes());
-  private static SshLogger sshLogger;
+  // volatile: written by main thread, read by the shutdown hook thread
+  private static volatile SshLogger sshLogger;
 
   public static void main(String[] args)
   {
@@ -154,12 +155,17 @@ public class TransfersApp
       Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
         @Override
         public void run() {
+          // Stop the ssh stats logger first, outside of any transaction.  It may still be null if we are
+          // shutting down before startup completed, and shutting it down can block for several seconds.
+          if (sshLogger != null) {
+            sshLogger.shutdown();
+          }
+
           if(TransfersApp.myUuid != null) {
             try {
               DAOTransactionContext.doInTransaction((context) -> {
                 log.warn("SHUTDOWN: Removing uuid " + myUuid + " from transfer worker table.");
                 TransfersApp.workerDAO.deleteTransferWorkerById(context, TransfersApp.myUuid);
-                sshLogger.shutdown();
                 return null;
               });
             } catch (DAOException ex) {

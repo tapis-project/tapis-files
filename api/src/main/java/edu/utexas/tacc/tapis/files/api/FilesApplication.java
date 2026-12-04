@@ -198,7 +198,7 @@ public class FilesApplication extends ResourceConfig
           bindAsContract(FileUtilsService.class).in(Singleton.class);
           bindAsContract(FileTransfersDAO.class);
           bindAsContract(TransfersService.class);
-          bindAsContract(FilesStatusService.class);
+          bindAsContract(FilesStatusService.class).in(Singleton.class);
           bindAsContract(ArchiveTransfersService.class);
           bindAsContract(SystemsCache.class).in(Singleton.class);
           bindAsContract(SystemsCacheNoAuth.class).in(Singleton.class);

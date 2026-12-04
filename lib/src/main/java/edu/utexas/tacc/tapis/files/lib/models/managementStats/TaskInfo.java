@@ -1,16 +1,14 @@
 package edu.utexas.tacc.tapis.files.lib.models.managementStats;
 
-import edu.utexas.tacc.tapis.files.lib.models.TransferTask;
-import edu.utexas.tacc.tapis.files.lib.models.TransferTaskChild;
-import edu.utexas.tacc.tapis.files.lib.models.TransferTaskParent;
 import org.apache.commons.lang3.StringUtils;
 
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.UUID;
 
-class TaskInfo {
+/**
+ * Fields common to the top, parent and child task summaries returned by the admin status endpoints.
+ */
+public abstract class TaskInfo {
 
     private int id;
     private UUID uuid;
@@ -33,6 +31,18 @@ class TaskInfo {
         return id;
     }
 
+    public UUID getUuid() {
+        return uuid;
+    }
+
+    public void setUuid(UUID uuid) {
+        this.uuid = uuid;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
     public String getTenant() {
         return tenant;
     }
@@ -52,13 +62,4 @@ class TaskInfo {
     public Instant getCreated() {
         return created;
     }
-
-    public UUID getUuid() {
-        return uuid;
-    }
-
-    public void setUuid(UUID uuid) {
-        this.uuid = uuid;
-    }
 }
-

@@ -1,21 +1,18 @@
 package edu.utexas.tacc.tapis.files.lib.models.managementStats;
 
-import java.util.HashMap;
-import java.util.Map;
-
 public class StatusSummary {
-    int queuedTopTasks;
-    int inProgressTopTasks;
+    private int queuedTopTasks;
+    private int inProgressTopTasks;
 
-    int inProgressChildTasks;
-    int assignedChildTasks;
-    int unassignedChildTasks;
-    int awaitingRetryChildTasks;
+    private int inProgressChildTasks;
+    private int assignedChildTasks;
+    private int unassignedChildTasks;
+    private int awaitingRetryChildTasks;
 
-    int inProgressParentTasks;
-    int assignedParentTasks;
-    int unassignedParentTasks;
-    int awaitingRetryParentTasks;
+    private int inProgressParentTasks;
+    private int assignedParentTasks;
+    private int unassignedParentTasks;
+    private int awaitingRetryParentTasks;
 
 
     public int getQueuedTopTasks() {
@@ -98,8 +95,4 @@ public class StatusSummary {
     public void setAwaitingRetryParentTasks(int awaitingRetryParentTasks) {
         this.awaitingRetryParentTasks = awaitingRetryParentTasks;
     }
-
-//    public Map<String, Integer> getAssignmentsByWorker() {
-//        return assignmentsByWorker;
-//    }
 }

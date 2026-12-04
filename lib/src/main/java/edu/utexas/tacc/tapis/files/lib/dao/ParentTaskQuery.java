@@ -13,11 +13,11 @@ import static edu.utexas.tacc.tapis.files.gen.jooq.tables.TransferTasksParent.TR
  */
 public class ParentTaskQuery extends QueryBuilder<TransferTasksParentRecord> {
     /** Sort by the parent task id. */
-    public static SortableField<TransferTasksParentRecord, Integer> SORT_FIELD_ID =
-            new SortableField<TransferTasksParentRecord, Integer>(TRANSFER_TASKS_PARENT.ID);
+    public static final SortableField<TransferTasksParentRecord, Integer> SORT_FIELD_ID =
+            new SortableField<>(TRANSFER_TASKS_PARENT.ID);
     /** Sort by the time the parent task was created. */
-    public static SortableField<TransferTasksParentRecord, OffsetDateTime> SORT_FIELD_CREATED =
-            new SortableField<TransferTasksParentRecord, OffsetDateTime>(TRANSFER_TASKS_PARENT.CREATED);
+    public static final SortableField<TransferTasksParentRecord, OffsetDateTime> SORT_FIELD_CREATED =
+            new SortableField<>(TRANSFER_TASKS_PARENT.CREATED);
 
     /** Filter on the parent task id. */
     public static final ComparableField<TransferTasksParentRecord, Integer> COMPARE_FIELD_ID =

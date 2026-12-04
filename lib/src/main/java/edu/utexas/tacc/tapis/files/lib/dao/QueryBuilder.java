@@ -1,6 +1,5 @@
 package edu.utexas.tacc.tapis.files.lib.dao;
 
-import edu.utexas.tacc.tapis.files.lib.exceptions.DAOException;
 import org.jooq.Condition;
 import org.jooq.Record;
 import org.jooq.SortField;
@@ -36,7 +35,7 @@ public abstract class QueryBuilder<R extends Record> {
      * @param <T> the Java type of the field's value
      */
     protected static class MappedField<R extends Record, T> {
-        TableField<R, T> jooqField;
+        private final TableField<R, T> jooqField;
 
         public MappedField(TableField<R, T> jooqField) {
             this.jooqField = jooqField;
@@ -45,7 +44,7 @@ public abstract class QueryBuilder<R extends Record> {
         public TableField<R, T> getJooqField() {
             return jooqField;
         }
-    };
+    }
 
     /**
      * A field that may be used to sort query results (see {@link #addSortField}).
@@ -72,7 +71,7 @@ public abstract class QueryBuilder<R extends Record> {
     }
 
     private final Table<R> table;
-    private List<SortField<?>> sortFields = new ArrayList<>();
+    private final List<SortField<?>> sortFields = new ArrayList<>();
     Condition jooqCondition = DSL.noCondition();
     Integer offset;
     Integer limit;
@@ -108,7 +107,7 @@ public abstract class QueryBuilder<R extends Record> {
         return sortFields.add(field.getJooqField().sort(getJooqSortOrder(sortOrder)));
     }
 
-    protected List<SortField<?>> buildSortFields() throws DAOException {
+    protected List<SortField<?>> buildSortFields() {
         return sortFields;
     }
 

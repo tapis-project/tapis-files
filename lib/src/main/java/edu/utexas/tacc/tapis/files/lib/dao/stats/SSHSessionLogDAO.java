@@ -69,18 +69,22 @@ public class SSHSessionLogDAO {
 
         CommonTableExpression<Record> sessions = name("sessions").as(
                 select(SSH_SESSION_LOG.asterisk(), rowNumberField)
-                        .from(SSH_SESSION_LOG).orderBy(SSH_SESSION_LOG.CONTEXT_NAME.asc())
+                        .from(SSH_SESSION_LOG)
         );
 
+        // ORDER BY must be on the outer query - ordering inside a CTE is not carried through.
         return db.with(sessions)
                 .selectFrom(sessions)
                 .where(sessions.field("row_number", Integer.class).eq(1))
+                .orderBy(sessions.field(SSH_SESSION_LOG.CONTEXT_NAME).asc())
                 .fetch().stream().map(record -> {
                     SshSessionLogRecord logRecord = SSH_SESSION_LOG.from(record);
                     ConnectionDetails connectionDetails = new ConnectionDetails();
                     connectionDetails.setContextName(logRecord.getContextName());
-                    String jsonString = logRecord.getSessionStats().toString();
-                    SessionPoolDetails details = TapisGsonUtils.getGson().fromJson(jsonString,  SessionPoolDetails.class);
+                    // session_stats is nullable (saveSshStats stores NULL if the pool details were null)
+                    JSONB sessionStats = logRecord.getSessionStats();
+                    SessionPoolDetails details = (sessionStats == null) ? null
+                            : TapisGsonUtils.getGson().fromJson(sessionStats.data(), SessionPoolDetails.class);
                     connectionDetails.setSessionPoolDetails(details);
                     connectionDetails.setCreated(instantOfLocalDateTime(logRecord.getCreated()));
                     return connectionDetails;
@@ -92,11 +96,10 @@ public class SSHSessionLogDAO {
      * contexts is intentional: it also removes snapshots left by processes that have stopped.
      *
      * @param context the transaction to delete in
-     * @param contextName not used; old snapshots are deleted for every context
      * @param time snapshots created before this time are deleted
      * @return the number of rows deleted
      */
-    public int deleteOlderThan(DAOTransactionContext context, String contextName, Instant time) {
+    public int deleteOlderThan(DAOTransactionContext context, Instant time) {
         DSLContext db = DSL.using(context.getConnection());
         return db.delete(SSH_SESSION_LOG)
                 .where(SSH_SESSION_LOG.CREATED.lessThan(LocalDateTime.ofInstant(time, ZoneOffset.UTC)))

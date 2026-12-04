@@ -30,6 +30,10 @@ public class RuntimeSettings {
         // How often to poll when monitoring an asynchronous transfer. Default is 120 seconds.
         protected final int asyncTransferPollSeconds = getIntSetting("ASYNC_TRANSFER_POLL_SECONDS", 120);
         protected final int postItsReaperIntervalMinutes = getIntSetting("POSTITS_REAPER_INTERVAL_MINUTES", 1440);
+        // How often each process records its ssh session pool stats, and how long the stats are kept.
+        // Retention should be longer than the interval, or the admin status endpoint can briefly report nothing.
+        protected final int sshStatsLogIntervalSeconds = getIntSetting("SSH_STATS_LOG_INTERVAL_SECONDS", 60);
+        protected final int sshStatsRetentionMinutes = getIntSetting("SSH_STATS_RETENTION_MINUTES", 5);
         protected final int dbConnectionPoolCoreSize = getIntSetting("TAPIS_DB_CONNECTION_POOL_CORE_SIZE", 15);
         protected final int dbConnectionPoolSize = getIntSetting("TAPIS_DB_CONNECTION_POOL_SIZE", 20);
         protected final int sshPoolTraceOnCleanupInterval = getIntSetting("TAPIS_SSH_POOL_TRACE_ON_CLEANUP_INTERVAL", 4);
@@ -96,6 +100,10 @@ public class RuntimeSettings {
         public int getPostItsReaperIntervalMinutes() {
             return postItsReaperIntervalMinutes;
         }
+
+        public int getSshStatsLogIntervalSeconds() { return sshStatsLogIntervalSeconds; }
+
+        public int getSshStatsRetentionMinutes() { return sshStatsRetentionMinutes; }
 
         public int getDbConnectionPoolCoreSize() {
             return dbConnectionPoolCoreSize;

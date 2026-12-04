@@ -1,7 +1,5 @@
 package edu.utexas.tacc.tapis.files.lib.models.managementStats;
 
-import edu.utexas.tacc.tapis.files.gen.jooq.tables.records.TransferTasksRecord;
-
 import java.time.Instant;
 import java.util.UUID;
 

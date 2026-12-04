@@ -20,6 +20,8 @@ public interface IRuntimeConfig {
     int getArchiveTransferThreadPoolSize();
     int getAsyncTransferPollSeconds();
     int getPostItsReaperIntervalMinutes();
+    int getSshStatsLogIntervalSeconds();
+    int getSshStatsRetentionMinutes();
     int getDbConnectionPoolCoreSize();
     int getDbConnectionPoolSize();
     int getSshPoolTraceOnCleanupInterval();

@@ -25,13 +25,11 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -288,23 +286,22 @@ public class TransferTaskChildDAO {
 
     }
 
-    // New Jooq functions go here - perhaps, replace all of the above with jooq as possible..
+    // ---- jOOQ-based DAO methods ----
+    // New DAO methods should be written with jOOQ (see QueryBuilder and FilesDAOHelper).
+    // The JDBC/dbutils methods above are planned to be migrated to this style over time.
 
     public List<TransferTaskChild> getChildTasks(DAOTransactionContext context, ChildTaskQuery query) throws DAOException {
-        FilesDAOHelper filesDAOHelper = new FilesDAOHelper();
-        return filesDAOHelper.fetch(context, query).stream().map(record -> {
+        return FilesDAOHelper.fetch(context, query).stream().map(record -> {
             return getChildTaskFromRecord(record);
         }).toList();
     }
 
     public int countChildTasks(DAOTransactionContext context, ChildTaskQuery query) throws DAOException {
-        FilesDAOHelper filesDAOHelper = new FilesDAOHelper();
-        return filesDAOHelper.fetchCount(context, query);
+        return FilesDAOHelper.fetchCount(context, query);
     }
 
     public List<ChildTaskInfo> getChildTaskInfos(DAOTransactionContext context, ChildTaskQuery query) throws DAOException {
-        FilesDAOHelper filesDAOHelper = new FilesDAOHelper();
-        return getChildInfosFromChildTaskList(filesDAOHelper.fetch(context, query));
+        return getChildInfosFromChildTaskList(FilesDAOHelper.fetch(context, query));
     }
 
     private List<ChildTaskInfo> getChildInfosFromChildTaskList(List<TransferTasksChildRecord> tasks) {
@@ -314,19 +311,12 @@ public class TransferTaskChildDAO {
     }
 
     private ChildTaskInfo getChildInfoFromChildTask(TransferTasksChildRecord task) {
-        Instant nextRetry = (task.getNextRetry() == null) ? null : task.getNextRetry().toInstant();
         ChildTaskInfo childTaskInfo = new ChildTaskInfo(task.getId(), task.getUuid(), task.getStatus(),
                 task.getTaskId(), task.getParentTaskId(), task.getTenantId(), task.getUsername(),
-                task.getRetriesRemaining(), task.getNextRetry() == null ? null : task.getNextRetry().toInstant(), task.getCreated().toInstant());
+                task.getRetriesRemaining(), FilesDAOHelper.toInstant(task.getNextRetry()), FilesDAOHelper.toInstant(task.getCreated()));
         childTaskInfo.setErrorMessage(task.getErrorMessage());
         childTaskInfo.setAssignedTo(task.getAssignedTo());
         return childTaskInfo;
-    }
-
-    private List<TransferTaskChild> getChildTasksFromRecords(List<TransferTasksChildRecord> tasks) {
-        return tasks.stream().map(child -> {
-            return getChildTaskFromRecord(child);
-        }).toList();
     }
 
     private TransferTaskChild getChildTaskFromRecord(TransferTasksChildRecord record) {
@@ -338,7 +328,7 @@ public class TransferTaskChildDAO {
         task.setTenantId(record.getTenantId());
         task.setSourceURI(record.getSourceUri());
         task.setDestinationURI(record.getDestinationUri());
-        task.setCreated(record.getCreated().toInstant());
+        task.setCreated(FilesDAOHelper.toInstant(record.getCreated()));
         task.setRetriesRemaining(record.getRetriesRemaining());
         task.setUuid(record.getUuid());
         task.setStatus(record.getStatus());
@@ -349,9 +339,9 @@ public class TransferTaskChildDAO {
         task.setErrorMessage(record.getErrorMessage());
         task.setExternalTaskId(record.getExternalTaskId());
         task.setAssignedTo(record.getAssignedTo());
-        Optional.ofNullable(record.getNextRetry().toInstant());
-        Optional.ofNullable(record.getStartTime().toInstant());
-        Optional.ofNullable(record.getEndTime().toInstant());
+        task.setNextRetry(FilesDAOHelper.toInstant(record.getNextRetry()));
+        task.setStartTime(FilesDAOHelper.toInstant(record.getStartTime()));
+        task.setEndTime(FilesDAOHelper.toInstant(record.getEndTime()));
         return task;
     }
 

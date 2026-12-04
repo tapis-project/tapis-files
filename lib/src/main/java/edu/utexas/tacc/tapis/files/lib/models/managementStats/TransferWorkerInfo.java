@@ -2,36 +2,37 @@ package edu.utexas.tacc.tapis.files.lib.models.managementStats;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.UUID;
 
 public class TransferWorkerInfo {
-    private String uuid;
-    private Instant last_updated;
+    private UUID uuid;
+    private Instant lastUpdated;
 
-    public String getUuid() {
+    public UUID getUuid() {
         return uuid;
     }
 
-    public void setUuid(String uuid) {
+    public void setUuid(UUID uuid) {
         this.uuid = uuid;
     }
 
-    public Instant getLast_updated() {
-        return last_updated;
+    public Instant getLastUpdated() {
+        return lastUpdated;
     }
 
-    public void setLast_updated(Instant last_updated) {
-        this.last_updated = last_updated;
+    public void setLastUpdated(Instant lastUpdated) {
+        this.lastUpdated = lastUpdated;
     }
 
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof TransferWorkerInfo that)) return false;
-        return uuid.equals(that.uuid);
+        return Objects.equals(uuid, that.uuid);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(uuid);
+        return Objects.hashCode(uuid);
     }
 }

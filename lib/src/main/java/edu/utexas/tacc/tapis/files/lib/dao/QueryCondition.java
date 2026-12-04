@@ -53,7 +53,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isEqual(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.EQUALS), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field &lt;&gt; value</code>.
@@ -64,7 +64,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isNotEqual(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.NOT_EQUALS), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field &lt; value</code>.
@@ -75,7 +75,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isLess(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.LESS), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field &lt;= value</code>.
@@ -86,7 +86,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isLessOrEqual(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.LESS_OR_EQUAL), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field &gt; value</code>.
@@ -97,7 +97,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isGreater(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.GREATER), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field &gt;= value</code>.
@@ -108,7 +108,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isGreaterOrEqual(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.GREATER_OR_EQUAL), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field IS DISTINCT FROM value (null-safe not equal)</code>.
@@ -119,7 +119,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isDistinctFrom(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.IS_DISTINCT_FROM), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field IS NOT DISTINCT FROM value (null-safe equal)</code>.
@@ -130,7 +130,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isNotDistinctFrom(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.IS_NOT_DISTINCT_FROM), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field LIKE value</code>.
@@ -141,7 +141,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isLike(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.LIKE), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field NOT LIKE value</code>.
@@ -152,7 +152,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isNotLike(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.NOT_LIKE), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field LIKE value, ignoring case</code>.
@@ -163,7 +163,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isLikeIgnoreCase(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.LIKE_IGNORE_CASE), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field NOT LIKE value, ignoring case</code>.
@@ -174,7 +174,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isNotLikeIgnoreCase(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.NOT_LIKE_IGNORE_CASE), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field SIMILAR TO value</code>.
@@ -185,7 +185,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isSimilarTo(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.SIMILAR_TO), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field NOT SIMILAR TO value</code>.
@@ -196,7 +196,7 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record, T> QueryCondition<R> isNotSimilarTo(ComparableField<R, T> field, T value) {
         return new QueryCondition<R>(field.getJooqField().compare(getJooqComparator(Comparator.NOT_SIMILAR_TO), value));
-    };
+    }
 
     /**
      * Creates the condition <code>field IS NULL</code>.
@@ -250,9 +250,9 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record> QueryCondition<R> and(QueryCondition<R> ... queryConditions ) {
         if (queryConditions == null || queryConditions.length == 0)
-            return new QueryCondition(DSL.noCondition());
+            return new QueryCondition<>(DSL.noCondition());
 
-        return new QueryCondition(DSL.and(queryArrayToJooqList(queryConditions)));
+        return new QueryCondition<>(DSL.and(queryArrayToJooqList(queryConditions)));
     }
 
     /**
@@ -263,9 +263,9 @@ public class QueryCondition<R extends Record> {
      */
     public static <R extends Record> QueryCondition<R> or(QueryCondition<R> ... queryConditions ) {
         if (queryConditions == null || queryConditions.length == 0)
-            return new QueryCondition(DSL.noCondition());
+            return new QueryCondition<>(DSL.noCondition());
 
-        return new QueryCondition(DSL.or(queryArrayToJooqList(queryConditions)));
+        return new QueryCondition<>(DSL.or(queryArrayToJooqList(queryConditions)));
     }
 
     private static <R extends Record> List<Condition> queryArrayToJooqList(QueryCondition<R>[] queryConditions) {
